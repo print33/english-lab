@@ -1,176 +1,29 @@
 (()=>{
 'use strict';
-window.labClean?.();window.timelineClean?.();window.deepClean?.();
-const key='english-lab:'+location.pathname;
-let saved={};try{saved=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
-let rows=saved.rows||[],kr=saved.kr||[],offset=saved.offset||0,rate=saved.rate||1,chosen=new Set(saved.chosen||[]),target=-1,active=-1,anchor=null,pending=0;
-const save=()=>{try{localStorage.setItem(key,JSON.stringify({rows,kr,offset,rate,chosen:[...chosen]}))}catch{say('저장 공간 부족')}};
-const roots=()=>{let a=[document];for(let i=0;i<a.length;i++)for(const e of a[i].querySelectorAll('*'))if(e.shadowRoot)a.push(e.shadowRoot);return a};
-const find=s=>{for(const r of roots()){let e=r.querySelector(s);if(e)return e}return null};
-const bar=()=>find('.progress-bar__seekable-range');
-const video=()=>[...document.querySelectorAll('video')].filter(v=>v.videoWidth>0).sort((a,b)=>Number(a.paused)-Number(b.paused))[0];
-const p=document.createElement('section');p.style.cssText='position:fixed;bottom:0;left:0;right:0;height:49%;z-index:2147483647;background:white;color:#222;display:flex;flex-direction:column;font:16px sans-serif;box-shadow:0 -3px 15px #0005';document.body.append(p);
-const h=document.createElement('div'),status=document.createElement('div'),list=document.createElement('div');h.style.cssText='padding:8px;display:flex;flex-wrap:wrap;gap:6px;background:#fff1bc;align-items:center';status.style.cssText='padding:6px;font-size:12px';list.style.cssText='overflow:auto;flex:1;overscroll-behavior:contain';p.append(h,status,list);
-const say=s=>status.textContent=s;
-const viewport=()=>window.visualViewport?.width||innerWidth;
-let styledVideo=null,originalStyle=null;
-function layout(){
-const scale=Math.max(1,viewport()/400);
-p.style.fontSize=(16*scale)+'px';
-p.style.height='58%';
-h.style.gap=(6*scale)+'px';
-h.style.padding=(8*scale)+'px';
-status.style.fontSize=(12*scale)+'px';
-for(const b of h.querySelectorAll('button,select')){
-b.style.fontSize=(14*scale)+'px';
-b.style.minHeight=(36*scale)+'px';
-b.style.padding=(6*scale)+'px'
-}
-for(const c of p.querySelectorAll('input[type=checkbox]')){
-c.style.width=(22*scale)+'px';
-c.style.height=(22*scale)+'px'
-}
-const v=video();
-if(v){
-if(styledVideo!==v){
-if(styledVideo)styledVideo.style.cssText=originalStyle;
-styledVideo=v;originalStyle=v.style.cssText
-}
-v.style.setProperty('object-fit','contain','important');
-v.style.setProperty('object-position','center top','important');
-v.style.setProperty('height','42vh','important');
-v.style.setProperty('width','100%','important')
-}}
-window.addEventListener('resize',layout);
-const btn=(s,f)=>{let b=document.createElement('button');b.textContent=s;b.style.cssText='font:inherit;padding:7px;border:1px solid #ddd;border-radius:7px;background:white;color:#222';b.onclick=f;h.append(b);return b};
-const wake=()=>{let v=video();if(v){let r=v.getBoundingClientRect();v.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,composed:true,clientX:r.left+r.width/2,clientY:r.top+r.height/3}))}};
-function seek(t){
-let e=bar();
-if(!e){wake();say('영상 터치 후 다시 선택');return false}
-let min=Number(e.getAttribute('aria-valuemin')||0),max=Number(e.getAttribute('aria-valuemax')),r=e.getBoundingClientRect();
-if(!(max>min&&r.width>0))return false;
-let x=r.left+r.width*(Math.max(min,Math.min(max,t))-min)/(max-min),y=r.top+r.height/2;
-for(let type of ['pointerdown','mousedown','pointerup','mouseup','click']){
-let C=type.startsWith('pointer')?PointerEvent:MouseEvent;
-e.dispatchEvent(new C(type,{bubbles:true,composed:true,cancelable:true,clientX:x,clientY:y,button:0,buttons:type.endsWith('down')?1:0,pointerId:1,pointerType:'mouse',isPrimary:true}))
-}
-anchor=null;pending=performance.now()+1000;return true
-}
-function go(i){
-if(!rows[i]||!seek(rows[i].a+offset))return;
-target=i;let v=video();
-if(v){v.playbackRate=rate;v.play().catch(()=>say('기본 재생 버튼을 눌러주세요'))}
-}
-const parse=s=>s.replace(/^\uFEFF/,'').replace(/\r/g,'').trim().split(/\n\s*\n/).map(b=>{
-let l=b.split('\n'),i=l.findIndex(x=>x.includes('-->'));
-if(i<0)return null;
-let ts=l[i].match(/\d+:\d+:\d+[,.]\d+/g);
-if(!ts||ts.length<2)return null;
-let sec=x=>{let [a,b,c]=x.replace(',','.').split(':').map(Number);return a*3600+b*60+c};
-return {a:sec(ts[0]),b:sec(ts[1]),en:l.slice(i+1).join(' ').replace(/<[^>]*>/g,'')}
-}).filter(r=>r&&r.b>r.a).sort((a,b)=>a.a-b.a);
-function file(f){
-let i=document.createElement('input');
-i.type='file';i.accept='.srt,.txt';
-i.onchange=async()=>{
-try{
-if(i.files[0]){
-let r=parse(await i.files[0].text());
-if(!r.length)throw Error('SRT 형식 확인');
-f(r);save();render()
-}
-}catch(e){say(e.message)}
-};i.click()
-}
-function check(s){
-let l=document.createElement('label'),c=document.createElement('input');
-c.type='checkbox';c.checked=true;c.onchange=render;l.append(c,s);h.append(l);return c
-}
-btn('EN SRT',()=>file(r=>{rows=r;chosen.clear();target=-1;active=-1}));
-btn('KR SRT',()=>file(r=>kr=r));
-let en=check('EN'),ko=check('KR');
-btn('번역',async()=>{
-if(!globalThis.Translator){say('내장 번역 미지원: KR SRT 필요');return}
-try{
-let tr=await Translator.create({sourceLanguage:'en',targetLanguage:'ko'});
-for(let i=0;i<rows.length&&p.isConnected;i++){
-if(!rows[i].ko)rows[i].ko=await tr.translate(rows[i].en);
-if(i%20===0){say('번역 '+i+'/'+rows.length);save();render()}
-}
-save();render();say('번역 완료')
-}catch(e){say('번역 실패: '+e.message)}
-});
-btn('▶/Ⅱ',()=>{let v=video();if(v)v.paused?v.play().catch(()=>{}):v.pause()});
-let speed=document.createElement('select');
-for(let r of [.5,.75,1,1.25,1.5,2])speed.add(new Option(r+'×',r));
-speed.value=rate;
-speed.onchange=()=>{rate=+speed.value;let v=video();if(v)v.playbackRate=rate;save()};
-h.append(speed);
-btn('전체 해제',()=>{chosen.clear();target=-1;save();render()});
-btn('싱크',()=>{
-let x=prompt('영상 시간 - SRT 시간 (초)',offset);
-if(x!==null&&Number.isFinite(+x)){offset=+x;save()}
-});
-btn('×',()=>window.labClean());
-function render(){
-let scroll=list.scrollTop;list.replaceChildren();
-rows.forEach((r,i)=>{
-let d=document.createElement('div');
-d.style.cssText='display:flex;gap:10px;padding:12px;border-bottom:1px solid #eee;align-items:center;background:'+(i===active?'#ffe38a':'white');
-let c=document.createElement('input');
-c.type='checkbox';c.checked=chosen.has(i);
-c.style.cssText='width:23px;height:23px;flex:none';
-c.onchange=()=>{
-if(c.checked){
-let first=!chosen.size;chosen.add(i);if(first)go(i)
-}else{
-chosen.delete(i);
-if(target===i){
-target=-1;let a=[...chosen].sort((a,b)=>a-b);
-if(a.length)go(a.find(n=>n>i)??a[0])
-}}
-save()
-};
-let t=document.createElement('div');
-t.style.cssText='flex:1;white-space:pre-line';
-let k=r.ko||kr.filter(x=>x.a<r.b&&x.b>r.a).map(x=>x.en).join(' ');
-t.textContent=[en.checked?r.en:'',ko.checked?k:''].filter(Boolean).join('\n')||'—';
-t.onclick=()=>{
-if(chosen.size&&!chosen.has(i)){chosen.add(i);c.checked=true;save()}
-go(i)
-};
-d.append(c,t);list.append(d)
-});
-list.scrollTop=scroll;layout()
-}
-let timer=setInterval(()=>{
-let v=video();if(!v)return;
-if(v!==styledVideo)layout();
-let e=bar(),n=e&&e.hasAttribute('aria-valuenow')?Number(e.getAttribute('aria-valuenow')):NaN;
-if(Number.isFinite(n)&&(!anchor||anchor.n!==n||anchor.v!==v))anchor={n,local:v.currentTime,v};
-if(!anchor||anchor.v!==v){wake();return}
-if(performance.now()<pending||v.seeking)return;
-let t=anchor.n+v.currentTime-anchor.local-offset;
-let i=rows.findIndex(r=>t>=r.a&&t<r.b);
-if(i!==active){
-if(list.children[active])list.children[active].style.background='white';
-active=i;
-if(list.children[i]){
-list.children[i].style.background='#ffe38a';
-list.children[i].scrollIntoView({block:'nearest'})
-}}
-if(chosen.size&&!v.paused){
-let a=[...chosen].sort((a,b)=>a-b);
-if(!chosen.has(target))go(a.find(j=>rows[j].a>=t)??a[0]);
-else if(t>=rows[target].b)go(a[(a.indexOf(target)+1)%a.length])
-}
-},150);
-window.labClean=()=>{
-clearInterval(timer);
-window.removeEventListener('resize',layout);
-if(styledVideo)styledVideo.style.cssText=originalStyle;
-p.remove()
-};
-render();
-say('English Lab V3 · '+rows.length+' blocks · 영상 터치 후 사용');
+if(window.__englishLabV4){window.__englishLabV4.remove();}
+const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});let dead=false, timer, resize;
+const key=location.origin+location.pathname;let en=[],kr=[],offset=0,selected=new Set(),loop=false,li=0,showEN=true,showKR=true,last=-1,rate=1,db;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+root.innerHTML=`<style>:host{all:initial;position:fixed;z-index:2147483647;left:0;bottom:0;width:100%;font-family:system-ui;color:#eee}*{box-sizing:border-box}#panel{background:#141414;border-top:1px solid #444;border-radius:14px 14px 0 0;display:flex;flex-direction:column;height:100%;overflow:hidden;font-size:14px}header,.bar{display:flex;align-items:center;gap:6px;padding:8px 10px;flex-wrap:wrap}header{justify-content:space-between}button,select,input{font:inherit;color:#eee;background:#292929;border:0;border-radius:8px;padding:7px 10px}button.active{background:#f4d34f;color:#161616}button{cursor:pointer}#list{overflow:auto;flex:1;min-height:0;padding:0 10px}article{display:flex;gap:9px;padding:10px 4px;border-bottom:1px solid #292929;align-items:flex-start}article.now{background:#35301e;border-left:3px solid #f4d34f}article p{margin:3px 0;line-height:1.4}small,.ko{color:#aaa}#settings{padding:8px 12px;background:#202020;overflow:auto;max-height:45%}#settings[hidden]{display:none}label{display:block;margin:6px 0}input[type=file]{max-width:100%}#status{font-size:11px;color:#aaa;padding:3px 12px}#mini{display:none}</style><div id="panel"><header><b>English Lab <small>V4</small></b><span><button id="gear">⚙</button> <button id="hide">−</button> <button id="close">×</button></span></header><div class="bar"><button id="prev">‹</button><button id="play">▶ / Ⅱ</button><button id="next">›</button><select id="speed">${[.5,.65,.75,.85,1,1.15,1.25,1.5].map(x=>`<option ${x===1?'selected':''}>${x}</option>`).join('')}</select><button id="repeat">↻ 반복</button><button id="en" class="active">EN</button><button id="kr" class="active">KR</button></div><div id="settings" hidden><label>영어 SRT <input id="ef" type="file" accept=".srt,.txt"></label><label>한국어 SRT <input id="kf" type="file" accept=".srt,.txt"></label><label>싱크 보정 (초) <input id="offset" type="number" step="0.1" value="0" style="width:85px"></label><small>양수: 자막 구간을 영상에서 더 늦게 재생</small><br><button id="clear">선택 해제</button></div><div id="status">자막 등록 필요</div><div id="list"></div></div><button id="mini">English Lab ↑</button>`;
+const $=id=>root.getElementById(id);const status=s=>$('status').textContent=s;
+function layout(){const v=window.visualViewport;const w=v?.width||innerWidth,h=v?.height||innerHeight;host.style.width=w+'px';host.style.left=(v?.offsetLeft||0)+'px';host.style.bottom='auto';host.style.top=((v?.offsetTop||0)+h*.53)+'px';host.style.height=h*.47+'px';$('panel').style.fontSize=Math.max(12,w/29)+'px';}resize=layout;layout();window.visualViewport?.addEventListener('resize',resize);window.visualViewport?.addEventListener('scroll',resize);window.addEventListener('resize',resize);
+function deep(sel){const q=[document];while(q.length){const r=q.shift(),e=r.querySelector(sel);if(e)return e;for(const n of r.querySelectorAll('*'))if(n.shadowRoot)q.push(n.shadowRoot);}return null;}
+const video=()=>document.querySelector('video')||deep('video');
+function seek(t){t=Math.max(0,t);const v=video();if(v){try{v.currentTime=t;return true;}catch{}}const s=deep('.progress-bar__seekable-range');if(!s){status('영상 컨트롤을 먼저 표시해 주세요');return false;}const max=Number(s.getAttribute('aria-valuemax'));if(!(max>0)){status('타임라인 길이 확인 실패');return false;}const r=s.getBoundingClientRect(),x=r.left+r.width*Math.min(1,t/max),y=r.top+r.height/2;for(const type of ['pointerdown','mousedown','pointerup','mouseup','click']){const C=type.startsWith('pointer')?PointerEvent:MouseEvent;s.dispatchEvent(new C(type,{bubbles:true,composed:true,clientX:x,clientY:y,button:0,pointerId:1,pointerType:'mouse'}));}return true;}
+function time(){const v=video();if(v&&Number.isFinite(v.currentTime))return v.currentTime;const s=deep('.progress-bar__seekable-range');return s?Number(s.getAttribute('aria-valuenow')):NaN;}
+function parse(s){const ts=x=>{const a=x.replace(',','.').split(':').map(Number);return a[0]*3600+a[1]*60+a[2];};return s.replace(/^\uFEFF/,'').replace(/\r/g,'').split(/\n\s*\n/).map(b=>{const lines=b.split('\n'),i=lines.findIndex(x=>x.includes('-->'));if(i<0)return null;const m=lines[i].match(/(\d+:\d+:\d+[,.]\d+)\s*-->\s*(\d+:\d+:\d+[,.]\d+)/);if(!m)return null;return {start:ts(m[1]),end:ts(m[2]),text:lines.slice(i+1).join(' ').replace(/<[^>]*>/g,'').trim()};}).filter(x=>x&&x.text&&x.end>x.start).sort((a,b)=>a.start-b.start);}
+const rows=()=>en.length?en:kr;const fmt=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
+function render(){const a=rows();$('list').innerHTML=a.map((r,i)=>{const k=en.length?kr.filter(x=>x.start<r.end&&x.end>r.start).map(x=>x.text).join(' / '):r.text;return `<article data-i="${i}"><input type="checkbox" ${selected.has(i)?'checked':''}><div style="flex:1"><small>${fmt(r.start)}</small>${showEN&&en.length?`<p>${esc(r.text)}</p>`:''}${showKR&&k?`<p class="ko">${esc(k)}</p>`:''}</div></article>`;}).join('');last=-1;status(`EN ${en.length} · KR ${kr.length} · 선택 ${selected.size}`);}
+function save(){if(!db)return;try{db.transaction('episodes','readwrite').objectStore('episodes').put({en,kr,offset,selected:[...selected],rate,showEN,showKR},key);}catch(e){status('저장 실패: '+e.message);}}
+try{const req=indexedDB.open('EnglishLabV4',1);req.onupgradeneeded=()=>req.result.createObjectStore('episodes');req.onsuccess=()=>{db=req.result;const r=db.transaction('episodes').objectStore('episodes').get(key);r.onsuccess=()=>{if(dead)return;const d=r.result;if(d){({en,kr,offset,rate,showEN,showKR}=d);selected=new Set(d.selected);$('offset').value=offset;$('speed').value=rate;$('en').classList.toggle('active',showEN);$('kr').classList.toggle('active',showKR);render();}};};req.onerror=()=>status('브라우저 저장소 접근 실패');}catch(e){status('저장소 사용 불가');}
+for(const [id,lang] of [['ef','en'],['kf','kr']])$(id).onchange=async()=>{const f=$(id).files[0];if(!f)return;try{const a=parse(await f.text());if(!a.length){status('SRT 형식 오류: '+f.name);return;}if(lang==='en'){en=a;selected.clear();}else kr=a;loop=false;$('repeat').classList.remove('active');render();save();}catch(e){status(e.message);}};
+function jump(i){const a=rows();if(!a[i])return;seek(a[i].start+offset);$('list').children[i]?.scrollIntoView({block:'center'});}
+$('list').onclick=e=>{const a=e.target.closest('article');if(!a)return;const i=Number(a.dataset.i);if(e.target.type==='checkbox'){e.target.checked?selected.add(i):selected.delete(i);li=0;save();status(`선택 ${selected.size}개`);}else jump(i);};
+$('gear').onclick=()=>$('settings').hidden=!$('settings').hidden;$('offset').onchange=()=>{offset=Number($('offset').value)||0;save();};$('clear').onclick=()=>{selected.clear();loop=false;$('repeat').classList.remove('active');render();save();};
+$('play').onclick=()=>{const v=video();if(!v){status('영상 요소를 찾지 못했습니다');return;}v.paused?v.play().catch(e=>status(e.message)):v.pause();};$('speed').onchange=()=>{rate=Number($('speed').value);const v=video();if(v)v.playbackRate=rate;else status('영상 요소를 찾지 못했습니다');save();};$('prev').onclick=()=>jump(Math.max(0,last-1));$('next').onclick=()=>jump(Math.min(rows().length-1,last+1));
+$('en').onclick=()=>{showEN=!showEN;$('en').classList.toggle('active',showEN);render();save();};$('kr').onclick=()=>{showKR=!showKR;$('kr').classList.toggle('active',showKR);render();save();};
+$('repeat').onclick=()=>{if(!selected.size){status('반복할 대사를 체크해 주세요');return;}loop=!loop;$('repeat').classList.toggle('active',loop);li=0;if(loop){jump([...selected].sort((a,b)=>a-b)[0]);video()?.play().catch(()=>{});}};
+let collapsed=false;$('hide').onclick=()=>{collapsed=true;$('panel').style.display='none';$('mini').style.display='block';host.style.top='auto';host.style.bottom='0';host.style.height='auto';};$('mini').onclick=()=>{collapsed=false;$('panel').style.display='flex';$('mini').style.display='none';layout();};
+let lastSeek=0;timer=setInterval(()=>{if(dead)return;const v=video();if(v&&v.playbackRate!==rate)try{v.playbackRate=rate;}catch{}const t=time()-offset,a=rows();if(!Number.isFinite(t)||!a.length)return;let i=a.findIndex(r=>r.start<=t&&t<r.end);if(i!==last){$('list').children[last]?.classList.remove('now');if(i>=0){const el=$('list').children[i];el?.classList.add('now');if(!collapsed&&el){const list=$('list');if(el.offsetTop<list.scrollTop||el.offsetTop+el.offsetHeight>list.scrollTop+list.clientHeight)el.scrollIntoView({block:'nearest'});}}last=i;}if(loop&&selected.size&&(!v||!v.paused)&&Date.now()-lastSeek>600){const ids=[...selected].sort((a,b)=>a-b),r=a[ids[li%ids.length]];if(r&&t>=r.end){li=(li+1)%ids.length;lastSeek=Date.now();jump(ids[li]);}}},250);
+function remove(){dead=true;clearInterval(timer);window.visualViewport?.removeEventListener('resize',resize);window.visualViewport?.removeEventListener('scroll',resize);window.removeEventListener('resize',resize);db?.close();host.remove();delete window.__englishLabV4;}$('close').onclick=remove;window.__englishLabV4={remove};render();
 })();
