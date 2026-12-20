@@ -1,29 +1,734 @@
-(()=>{
-'use strict';
-if(window.__englishLabV4){window.__englishLabV4.remove();}
-const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});let dead=false, timer, resize;
-const key=location.origin+location.pathname;let en=[],kr=[],offset=0,selected=new Set(),loop=false,li=0,showEN=true,showKR=true,last=-1,rate=1,db;
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-root.innerHTML=`<style>:host{all:initial;position:fixed;z-index:2147483647;left:0;bottom:0;width:100%;font-family:system-ui;color:#eee}*{box-sizing:border-box}#panel{background:#141414;border-top:1px solid #444;border-radius:14px 14px 0 0;display:flex;flex-direction:column;height:100%;overflow:hidden;font-size:14px}header,.bar{display:flex;align-items:center;gap:6px;padding:8px 10px;flex-wrap:wrap}header{justify-content:space-between}button,select,input{font:inherit;color:#eee;background:#292929;border:0;border-radius:8px;padding:7px 10px}button.active{background:#f4d34f;color:#161616}button{cursor:pointer}#list{overflow:auto;flex:1;min-height:0;padding:0 10px}article{display:flex;gap:9px;padding:10px 4px;border-bottom:1px solid #292929;align-items:flex-start}article.now{background:#35301e;border-left:3px solid #f4d34f}article p{margin:3px 0;line-height:1.4}small,.ko{color:#aaa}#settings{padding:8px 12px;background:#202020;overflow:auto;max-height:45%}#settings[hidden]{display:none}label{display:block;margin:6px 0}input[type=file]{max-width:100%}#status{font-size:11px;color:#aaa;padding:3px 12px}#mini{display:none}</style><div id="panel"><header><b>English Lab <small>V4</small></b><span><button id="gear">⚙</button> <button id="hide">−</button> <button id="close">×</button></span></header><div class="bar"><button id="prev">‹</button><button id="play">▶ / Ⅱ</button><button id="next">›</button><select id="speed">${[.5,.65,.75,.85,1,1.15,1.25,1.5].map(x=>`<option ${x===1?'selected':''}>${x}</option>`).join('')}</select><button id="repeat">↻ 반복</button><button id="en" class="active">EN</button><button id="kr" class="active">KR</button></div><div id="settings" hidden><label>영어 SRT <input id="ef" type="file" accept=".srt,.txt"></label><label>한국어 SRT <input id="kf" type="file" accept=".srt,.txt"></label><label>싱크 보정 (초) <input id="offset" type="number" step="0.1" value="0" style="width:85px"></label><small>양수: 자막 구간을 영상에서 더 늦게 재생</small><br><button id="clear">선택 해제</button></div><div id="status">자막 등록 필요</div><div id="list"></div></div><button id="mini">English Lab ↑</button>`;
-const $=id=>root.getElementById(id);const status=s=>$('status').textContent=s;
-function layout(){const v=window.visualViewport;const w=v?.width||innerWidth,h=v?.height||innerHeight;host.style.width=w+'px';host.style.left=(v?.offsetLeft||0)+'px';host.style.bottom='auto';host.style.top=((v?.offsetTop||0)+h*.53)+'px';host.style.height=h*.47+'px';$('panel').style.fontSize=Math.max(12,w/29)+'px';}resize=layout;layout();window.visualViewport?.addEventListener('resize',resize);window.visualViewport?.addEventListener('scroll',resize);window.addEventListener('resize',resize);
-function deep(sel){const q=[document];while(q.length){const r=q.shift(),e=r.querySelector(sel);if(e)return e;for(const n of r.querySelectorAll('*'))if(n.shadowRoot)q.push(n.shadowRoot);}return null;}
-const video=()=>document.querySelector('video')||deep('video');
-function seek(t){t=Math.max(0,t);const v=video();if(v){try{v.currentTime=t;return true;}catch{}}const s=deep('.progress-bar__seekable-range');if(!s){status('영상 컨트롤을 먼저 표시해 주세요');return false;}const max=Number(s.getAttribute('aria-valuemax'));if(!(max>0)){status('타임라인 길이 확인 실패');return false;}const r=s.getBoundingClientRect(),x=r.left+r.width*Math.min(1,t/max),y=r.top+r.height/2;for(const type of ['pointerdown','mousedown','pointerup','mouseup','click']){const C=type.startsWith('pointer')?PointerEvent:MouseEvent;s.dispatchEvent(new C(type,{bubbles:true,composed:true,clientX:x,clientY:y,button:0,pointerId:1,pointerType:'mouse'}));}return true;}
-function time(){const v=video();if(v&&Number.isFinite(v.currentTime))return v.currentTime;const s=deep('.progress-bar__seekable-range');return s?Number(s.getAttribute('aria-valuenow')):NaN;}
-function parse(s){const ts=x=>{const a=x.replace(',','.').split(':').map(Number);return a[0]*3600+a[1]*60+a[2];};return s.replace(/^\uFEFF/,'').replace(/\r/g,'').split(/\n\s*\n/).map(b=>{const lines=b.split('\n'),i=lines.findIndex(x=>x.includes('-->'));if(i<0)return null;const m=lines[i].match(/(\d+:\d+:\d+[,.]\d+)\s*-->\s*(\d+:\d+:\d+[,.]\d+)/);if(!m)return null;return {start:ts(m[1]),end:ts(m[2]),text:lines.slice(i+1).join(' ').replace(/<[^>]*>/g,'').trim()};}).filter(x=>x&&x.text&&x.end>x.start).sort((a,b)=>a.start-b.start);}
-const rows=()=>en.length?en:kr;const fmt=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
-function render(){const a=rows();$('list').innerHTML=a.map((r,i)=>{const k=en.length?kr.filter(x=>x.start<r.end&&x.end>r.start).map(x=>x.text).join(' / '):r.text;return `<article data-i="${i}"><input type="checkbox" ${selected.has(i)?'checked':''}><div style="flex:1"><small>${fmt(r.start)}</small>${showEN&&en.length?`<p>${esc(r.text)}</p>`:''}${showKR&&k?`<p class="ko">${esc(k)}</p>`:''}</div></article>`;}).join('');last=-1;status(`EN ${en.length} · KR ${kr.length} · 선택 ${selected.size}`);}
-function save(){if(!db)return;try{db.transaction('episodes','readwrite').objectStore('episodes').put({en,kr,offset,selected:[...selected],rate,showEN,showKR},key);}catch(e){status('저장 실패: '+e.message);}}
-try{const req=indexedDB.open('EnglishLabV4',1);req.onupgradeneeded=()=>req.result.createObjectStore('episodes');req.onsuccess=()=>{db=req.result;const r=db.transaction('episodes').objectStore('episodes').get(key);r.onsuccess=()=>{if(dead)return;const d=r.result;if(d){({en,kr,offset,rate,showEN,showKR}=d);selected=new Set(d.selected);$('offset').value=offset;$('speed').value=rate;$('en').classList.toggle('active',showEN);$('kr').classList.toggle('active',showKR);render();}};};req.onerror=()=>status('브라우저 저장소 접근 실패');}catch(e){status('저장소 사용 불가');}
-for(const [id,lang] of [['ef','en'],['kf','kr']])$(id).onchange=async()=>{const f=$(id).files[0];if(!f)return;try{const a=parse(await f.text());if(!a.length){status('SRT 형식 오류: '+f.name);return;}if(lang==='en'){en=a;selected.clear();}else kr=a;loop=false;$('repeat').classList.remove('active');render();save();}catch(e){status(e.message);}};
-function jump(i){const a=rows();if(!a[i])return;seek(a[i].start+offset);$('list').children[i]?.scrollIntoView({block:'center'});}
-$('list').onclick=e=>{const a=e.target.closest('article');if(!a)return;const i=Number(a.dataset.i);if(e.target.type==='checkbox'){e.target.checked?selected.add(i):selected.delete(i);li=0;save();status(`선택 ${selected.size}개`);}else jump(i);};
-$('gear').onclick=()=>$('settings').hidden=!$('settings').hidden;$('offset').onchange=()=>{offset=Number($('offset').value)||0;save();};$('clear').onclick=()=>{selected.clear();loop=false;$('repeat').classList.remove('active');render();save();};
-$('play').onclick=()=>{const v=video();if(!v){status('영상 요소를 찾지 못했습니다');return;}v.paused?v.play().catch(e=>status(e.message)):v.pause();};$('speed').onchange=()=>{rate=Number($('speed').value);const v=video();if(v)v.playbackRate=rate;else status('영상 요소를 찾지 못했습니다');save();};$('prev').onclick=()=>jump(Math.max(0,last-1));$('next').onclick=()=>jump(Math.min(rows().length-1,last+1));
-$('en').onclick=()=>{showEN=!showEN;$('en').classList.toggle('active',showEN);render();save();};$('kr').onclick=()=>{showKR=!showKR;$('kr').classList.toggle('active',showKR);render();save();};
-$('repeat').onclick=()=>{if(!selected.size){status('반복할 대사를 체크해 주세요');return;}loop=!loop;$('repeat').classList.toggle('active',loop);li=0;if(loop){jump([...selected].sort((a,b)=>a-b)[0]);video()?.play().catch(()=>{});}};
-let collapsed=false;$('hide').onclick=()=>{collapsed=true;$('panel').style.display='none';$('mini').style.display='block';host.style.top='auto';host.style.bottom='0';host.style.height='auto';};$('mini').onclick=()=>{collapsed=false;$('panel').style.display='flex';$('mini').style.display='none';layout();};
-let lastSeek=0;timer=setInterval(()=>{if(dead)return;const v=video();if(v&&v.playbackRate!==rate)try{v.playbackRate=rate;}catch{}const t=time()-offset,a=rows();if(!Number.isFinite(t)||!a.length)return;let i=a.findIndex(r=>r.start<=t&&t<r.end);if(i!==last){$('list').children[last]?.classList.remove('now');if(i>=0){const el=$('list').children[i];el?.classList.add('now');if(!collapsed&&el){const list=$('list');if(el.offsetTop<list.scrollTop||el.offsetTop+el.offsetHeight>list.scrollTop+list.clientHeight)el.scrollIntoView({block:'nearest'});}}last=i;}if(loop&&selected.size&&(!v||!v.paused)&&Date.now()-lastSeek>600){const ids=[...selected].sort((a,b)=>a-b),r=a[ids[li%ids.length]];if(r&&t>=r.end){li=(li+1)%ids.length;lastSeek=Date.now();jump(ids[li]);}}},250);
-function remove(){dead=true;clearInterval(timer);window.visualViewport?.removeEventListener('resize',resize);window.visualViewport?.removeEventListener('scroll',resize);window.removeEventListener('resize',resize);db?.close();host.remove();delete window.__englishLabV4;}$('close').onclick=remove;window.__englishLabV4={remove};render();
+(() => {
+  "use strict";
+  // A SAMI file can interleave independent clocks, including blank end markers.
+  function bilingual(source) {
+    const tracks = { en: [], kr: [] };
+    for (const m of source.matchAll(
+      /<sync\b[^>]*?\bstart\s*=\s*["']?(\d+)[^>]*>([\s\S]*?)(?=<sync\b|$)/gi,
+    )) {
+      for (const p of m[2].matchAll(
+        /<p\b[^>]*?\bclass\s*=\s*["']?(en|kr)cc\b[^>]*>([\s\S]*?)(?=<p\b|$)/gi,
+      )) {
+        tracks[p[1].toLowerCase()].push({ ms: Number(m[1]), body: p[2] });
+      }
+    }
+    if (!tracks.en.length || !tracks.kr.length) return null;
+    const read = (events) =>
+      parse(
+        events
+          .sort((a, b) => a.ms - b.ms)
+          .map((e) => `<SYNC Start=${e.ms}>${e.body}`)
+          .join(""),
+      );
+    return { en: read(tracks.en), kr: read(tracks.kr) };
+  }
+  function parse(source) {
+    const s = source
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n?/g, "\n")
+      .trim();
+    const cues = [];
+    function add(start, end, body) {
+      const text = body
+        .replace(/<[^>]*>/g, " ")
+        .replace(/&nbsp;|&#160;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (text && Number.isFinite(end) && start >= 0 && end > start)
+        cues.push({ start, end, text });
+    }
+    const sync = [
+      ...s.matchAll(/<sync\b[^>]*?\bstart\s*=\s*["']?(\d+)[^>]*>/gi),
+    ];
+    if (sync.length) {
+      sync.forEach((m, i) => {
+        const next = sync[i + 1],
+          start = Number(m[1]) / 1000;
+        add(
+          start,
+          next ? Number(next[1]) / 1000 : start + 3,
+          s.slice(m.index + m[0].length, next?.index),
+        );
+      });
+    } else {
+      function seconds(x) {
+        const [sec, min, hour = 0] = x
+          .replace(",", ".")
+          .split(":")
+          .reverse()
+          .map(Number);
+        return hour * 3600 + min * 60 + sec;
+      }
+      const clock = String.raw`(?:\d+:)?[0-5]?\d:[0-5]\d(?:[,.]\d{1,3})?`;
+      const range = new RegExp(
+        "^(" + clock + ")\\s*-->\\s*(" + clock + ")(?:\\s+.*)?$",
+      );
+      const point = new RegExp("^\\[(" + clock + ")\\]\\s*(.+)$");
+      const points = [];
+      for (const block of s.split(/\n[ \t]*\n/)) {
+        const lines = block.split("\n").map((l) => l.trim());
+        const i = /^\d+$/.test(lines[0]) ? 1 : 0;
+        const m = lines[i]?.match(range);
+        if (m) add(seconds(m[1]), seconds(m[2]), lines.slice(i + 1).join(" "));
+        else
+          for (const line of lines) {
+            const p = line.match(point);
+            if (p) points.push([seconds(p[1]), p[2]]);
+          }
+      }
+      points.forEach(([start, text], i) =>
+        add(start, points[i + 1]?.[0] ?? start + 3, text),
+      );
+    }
+    return cues.sort((a, b) => a.start - b.start);
+  }
+  // Both tracks are sorted by start time. One translation can span several lines.
+  function match(en, kr) {
+    let first = 0;
+    return en.map((row) => {
+      while (first < kr.length && kr[first].end <= row.start) first++;
+      const parts = [];
+      for (let i = first; i < kr.length && kr[i].start < row.end; i++) {
+        if (kr[i].end > row.start) parts.push(kr[i].text);
+      }
+      return parts.join(" / ");
+    });
+  }
+  if (typeof window === "undefined") {
+    module.exports = { parse, match, bilingual };
+    return;
+  }
+
+  if (window.__englishLabV4) {
+    window.__englishLabV4.remove();
+  }
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = host.attachShadow({ mode: "open" });
+  let dead = false,
+    timer,
+    resize;
+  const key = location.origin + location.pathname;
+  let en = [],
+    kr = [],
+    offset = 0,
+    selected = new Set(),
+    loop = false,
+    li = 0,
+    showEN = true,
+    showKR = true,
+    last = -1,
+    rate = 1,
+    db;
+  const esc = (s) =>
+    String(s).replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    );
+  root.innerHTML = /* HTML */ `<style>
+      :host {
+        all: initial;
+        position: fixed;
+        z-index: 2147483647;
+        left: 0;
+        bottom: 0;
+        width: 100%;
+        font-family: system-ui;
+        color: #eee;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      #panel {
+        background: #141414;
+        border-top: 1px solid #444;
+        border-radius: 14px 14px 0 0;
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        overflow: hidden;
+        font-size: 14px;
+      }
+      header,
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 10px;
+        flex-wrap: wrap;
+      }
+      header {
+        justify-content: space-between;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: #eee;
+        background: #292929;
+        border: 0;
+        border-radius: 8px;
+        padding: 7px 10px;
+      }
+      button.active {
+        background: #f4d34f;
+        color: #161616;
+      }
+      button {
+        cursor: pointer;
+      }
+      #list {
+        overflow: auto;
+        flex: 1;
+        min-height: 0;
+        padding: 0 10px;
+      }
+      article {
+        display: flex;
+        gap: 9px;
+        padding: 10px 4px;
+        border-bottom: 1px solid #292929;
+        align-items: flex-start;
+      }
+      article.now {
+        background: #35301e;
+        border-left: 3px solid #f4d34f;
+      }
+      article p {
+        margin: 3px 0;
+        line-height: 1.4;
+      }
+      small,
+      .ko {
+        color: #aaa;
+      }
+      #settings {
+        padding: 8px 12px;
+        background: #202020;
+        overflow: auto;
+        max-height: 45%;
+      }
+      #settings[hidden] {
+        display: none;
+      }
+      label {
+        display: block;
+        margin: 6px 0;
+      }
+      input[type="file"] {
+        max-width: 100%;
+      }
+      #status {
+        font-size: 11px;
+        color: #aaa;
+        padding: 3px 12px;
+      }
+      #mini {
+        display: none;
+        color: #f4d34f;
+      }
+      header,
+      .bar {
+        padding: 4px 8px;
+        gap: 4px;
+      }
+      header b,
+      .now small {
+        color: #f4d34f;
+      }
+      button,
+      select {
+        min-width: 40px;
+        min-height: 40px;
+        padding: 6px;
+      }
+      .bar {
+        justify-content: space-between;
+        flex-wrap: nowrap;
+        overflow: auto;
+      }
+      #list {
+        position: relative;
+        overscroll-behavior: contain;
+      }
+      #settings {
+        max-height: none;
+        flex: 1;
+        min-height: 0;
+      }
+      #settings:not([hidden]) ~ #list,
+      #panel:has(#settings:not([hidden])) .bar {
+        display: none;
+      }
+      #status {
+        overflow-wrap: anywhere;
+        color: #ccc;
+        font-size: 12px;
+      }
+      article {
+        overflow-wrap: anywhere;
+        cursor: pointer;
+      }
+      article input {
+        width: 22px;
+        height: 22px;
+        accent-color: #f4d34f;
+        margin: 9px;
+      }
+      #panel {
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+      @media (orientation: landscape) {
+        #panel {
+          border-radius: 14px 0 0 14px;
+        }
+      }
+    </style>
+    <div id="panel">
+      <header>
+        <b>English Lab <small>v5.1.0</small></b
+        ><span
+          ><button id="gear">설정</button> <button id="hide">−</button>
+          <button id="close">×</button></span
+        >
+      </header>
+      <div class="bar">
+        <button id="prev">‹</button><button id="play">▶Ⅱ</button
+        ><button id="next">›</button
+        ><select id="speed">
+          ${[0.5, 0.65, 0.75, 0.85, 1, 1.15, 1.25, 1.5, 1.75, 2]
+            .map(
+              (x) =>
+                `<option value="${x}" ${x === 1 ? "selected" : ""}>${x}×</option>`,
+            )
+            .join("")}</select
+        ><button id="repeat">반복</button>
+      </div>
+      <div id="settings" hidden>
+        <small>영한 통합 SMI는 영어 칸에 한 번만 선택하세요</small
+        ><label>영어 <input id="ef" type="file" /></label
+        ><label>한국어 <input id="kf" type="file" /></label
+        ><label
+          >싱크 보정 (초)
+          <input
+            id="offset"
+            type="number"
+            step="0.1"
+            value="0"
+            style="width:85px" /></label
+        ><small>양수: 자막 구간을 영상에서 더 늦게 재생</small><br /><button
+          id="en"
+          class="active"
+        >
+          EN
+        </button>
+        <button id="kr" class="active">KR</button>
+        <button id="clear">선택 해제</button>
+      </div>
+      <div id="status" role="status">불러오는 중…</div>
+      <div id="list"></div>
+    </div>
+    <button id="mini">English Lab ↑</button>`;
+  const $ = (id) => root.getElementById(id);
+  const status = (s) => ($("status").textContent = s);
+  let collapsed = false;
+  function layout() {
+    const v = window.visualViewport;
+    const w = v?.width || innerWidth,
+      h = v?.height || innerHeight;
+    const side = w > h && w >= 600;
+    const width = collapsed
+      ? 125
+      : side
+        ? Math.min(400, Math.max(290, w * 0.36))
+        : w;
+    const height = collapsed
+      ? 44
+      : side
+        ? h
+        : Math.min(h * 0.55, Math.max(210, (h - (w * 9) / 16) / 2));
+    Object.assign(host.style, {
+      width: width + "px",
+      height: height + "px",
+      left: (v?.offsetLeft || 0) + w - width + "px",
+      bottom: "auto",
+      top: (v?.offsetTop || 0) + h - height + "px",
+    });
+  }
+  resize = layout;
+  layout();
+  window.visualViewport?.addEventListener("resize", resize);
+  window.visualViewport?.addEventListener("scroll", resize);
+  window.addEventListener("resize", resize);
+  function deep(sel) {
+    const q = [document];
+    while (q.length) {
+      const r = q.shift(),
+        e = r.querySelector(sel);
+      if (e) return e;
+      for (const n of r.querySelectorAll("*"))
+        if (n.shadowRoot) q.push(n.shadowRoot);
+    }
+    return null;
+  }
+  const video = () => document.querySelector("video") || deep("video");
+  function seek(t) {
+    t = Math.max(0, t);
+    const v = video();
+    if (v) {
+      try {
+        v.currentTime = t;
+        return true;
+      } catch {}
+    }
+    const s = deep(".progress-bar__seekable-range");
+    if (!s) {
+      status("영상 컨트롤을 먼저 표시해 주세요");
+      return false;
+    }
+    const max = Number(s.getAttribute("aria-valuemax"));
+    if (!(max > 0)) {
+      status("타임라인 길이 확인 실패");
+      return false;
+    }
+    const r = s.getBoundingClientRect(),
+      x = r.left + r.width * Math.min(1, t / max),
+      y = r.top + r.height / 2;
+    for (const type of [
+      "pointerdown",
+      "mousedown",
+      "pointerup",
+      "mouseup",
+      "click",
+    ]) {
+      const C = type.startsWith("pointer") ? PointerEvent : MouseEvent;
+      s.dispatchEvent(
+        new C(type, {
+          bubbles: true,
+          composed: true,
+          clientX: x,
+          clientY: y,
+          button: 0,
+          pointerId: 1,
+          pointerType: "mouse",
+        }),
+      );
+    }
+    return true;
+  }
+  function time() {
+    const v = video();
+    if (v && Number.isFinite(v.currentTime)) return v.currentTime;
+    const s = deep(".progress-bar__seekable-range");
+    return s ? Number(s.getAttribute("aria-valuenow")) : NaN;
+  }
+  const rows = () => (en.length ? en : kr);
+  const fmt = (t) =>
+    `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  function render() {
+    const a = rows(),
+      translations = match(en, kr);
+    $("list").innerHTML = a
+      .map((r, i) => {
+        const k = en.length ? translations[i] : r.text;
+        return `<article data-i="${i}"><input type="checkbox" ${selected.has(i) ? "checked" : ""}><div style="flex:1"><small>${fmt(r.start)}</small>${showEN && en.length ? `<p>${esc(r.text)}</p>` : ""}${showKR && k ? `<p class="ko">${esc(k)}</p>` : ""}</div></article>`;
+      })
+      .join("");
+    last = -1;
+    status(
+      !a.length
+        ? "설정에서 영어와 한국어 자막을 등록하세요"
+        : `EN ${en.length} · KR ${kr.length} · 선택 ${selected.size}`,
+    );
+  }
+  const panel = $("panel");
+  panel.inert = true;
+  function ready(message) {
+    if (dead) return;
+    panel.inert = false;
+    render();
+    if (message) status(message);
+  }
+  function save() {
+    if (!db) {
+      status("저장소 사용 불가 · 이번 세션에만 적용됩니다");
+      return;
+    }
+    try {
+      const tx = db.transaction("episodes", "readwrite");
+      tx.onabort = () =>
+        status(
+          "저장 실패 · 저장 공간과 사이트 권한을 확인하세요 (" +
+            (tx.error?.name || "취소됨") +
+            ")",
+        );
+      tx.objectStore("episodes").put(
+        { en, kr, offset, selected: [...selected], rate, showEN, showKR },
+        key,
+      );
+    } catch (e) {
+      status("저장 실패: " + e.message);
+    }
+  }
+  try {
+    const req = indexedDB.open("EnglishLabV4", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("episodes");
+    req.onblocked = () =>
+      status("저장소 대기 중 · 다른 Disney+ 탭을 닫아 주세요");
+    req.onerror = () => ready("저장소 접근 실패 · 이번 세션에만 적용됩니다");
+    req.onsuccess = () => {
+      db = req.result;
+      if (dead) {
+        db.close();
+        return;
+      }
+      db.onversionchange = () => {
+        db.close();
+        db = null;
+        status("저장소 변경 · 다시 실행하세요");
+      };
+      const r = db.transaction("episodes").objectStore("episodes").get(key);
+      r.onerror = () => {
+        db.close();
+        db = null;
+        ready("불러오기 실패 · 이번 세션에만 적용됩니다");
+      };
+      r.onsuccess = () => {
+        if (dead) return;
+        const d = r.result;
+        if (d) {
+          ({ en, kr, offset, rate, showEN, showKR } = d);
+          selected = new Set(d.selected.filter((i) => rows()[i]));
+          $("offset").value = offset;
+          $("speed").value = rate;
+          $("en").classList.toggle("active", showEN);
+          $("kr").classList.toggle("active", showKR);
+        }
+        ready();
+      };
+    };
+  } catch {
+    ready("저장소 사용 불가 · 이번 세션에만 적용됩니다");
+  }
+  async function readFile(file) {
+    const bytes = await file.arrayBuffer();
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return new TextDecoder("euc-kr", { fatal: true }).decode(bytes);
+    }
+  }
+  function stopLoop() {
+    loop = false;
+    li = 0;
+    $("repeat").classList.remove("active");
+  }
+  for (const id of ["ef", "kf"])
+    $(id).onchange = async () => {
+      const input = $(id),
+        f = input.files[0];
+      if (!f) return;
+      input.value = "";
+      input.disabled = true;
+      try {
+        if (!/\.(srt|smi|txt)$/i.test(f.name))
+          throw Error("SRT, SMI, TXT 파일만 지원합니다");
+        const source = await readFile(f);
+        const pair = /\.smi$/i.test(f.name) ? bilingual(source) : null;
+        if (pair && (!pair.en.length || !pair.kr.length))
+          throw Error("영어 또는 한국어 트랙에 대사가 없습니다");
+        const a = pair?.en ?? parse(source);
+        if (dead || key !== location.origin + location.pathname) return;
+        if (!a.length)
+          throw Error(
+            "시간 정보가 있는 대사가 없습니다. 형식과 인코딩을 확인하세요",
+          );
+        if (pair || id === "ef" || !en.length) selected.clear();
+        if (pair) ({ en, kr } = pair);
+        else if (id === "ef") en = a;
+        else kr = a;
+        stopLoop();
+        render();
+        save();
+      } catch (e) {
+        status(f.name + " 등록 실패: " + e.message);
+      } finally {
+        input.disabled = false;
+      }
+    };
+  function jump(i) {
+    const a = rows();
+    if (!a[i] || !seek(a[i].start + offset)) {
+      stopLoop();
+      return false;
+    }
+    lastSeek = Date.now();
+    $("list").children[i]?.scrollIntoView({ block: "center" });
+    return true;
+  }
+  $("list").onclick = (e) => {
+    const a = e.target.closest("article");
+    if (!a) return;
+    const i = Number(a.dataset.i);
+    if (e.target.type === "checkbox") {
+      e.target.checked ? selected.add(i) : selected.delete(i);
+      stopLoop();
+      status(`선택 ${selected.size}개`);
+      save();
+    } else {
+      stopLoop();
+      jump(i);
+    }
+  };
+  $("gear").onclick = () => {
+    last = -1;
+    $("settings").hidden = !$("settings").hidden;
+    render();
+  };
+  $("offset").onchange = () => {
+    offset = Number($("offset").value) || 0;
+    save();
+  };
+  $("clear").onclick = () => {
+    selected.clear();
+    loop = false;
+    $("repeat").classList.remove("active");
+    render();
+    save();
+  };
+  $("play").onclick = () => {
+    const v = video();
+    if (!v) {
+      status("영상 요소를 찾지 못했습니다");
+      return;
+    }
+    v.paused ? v.play().catch((e) => status(e.message)) : v.pause();
+  };
+  $("speed").onchange = () => {
+    rate = Number($("speed").value);
+    const v = video();
+    if (v) v.playbackRate = rate;
+    else status("영상 요소를 찾지 못했습니다");
+    save();
+  };
+  $("prev").onclick = () => {
+    stopLoop();
+    jump(Math.max(0, last - 1));
+  };
+  $("next").onclick = () => {
+    stopLoop();
+    jump(Math.min(rows().length - 1, last + 1));
+  };
+  $("en").onclick = () => {
+    showEN = !showEN;
+    $("en").classList.toggle("active", showEN);
+    render();
+    save();
+  };
+  $("kr").onclick = () => {
+    showKR = !showKR;
+    $("kr").classList.toggle("active", showKR);
+    render();
+    save();
+  };
+  $("repeat").onclick = () => {
+    if (!selected.size) {
+      status("반복할 대사를 체크해 주세요");
+      return;
+    }
+    loop = !loop;
+    $("repeat").classList.toggle("active", loop);
+    li = 0;
+    if (loop) {
+      if (jump([...selected].sort((a, b) => a - b)[0]))
+        video()
+          ?.play()
+          .catch((e) => {
+            stopLoop();
+            status(e.message);
+          });
+    }
+  };
+  $("hide").onclick = () => {
+    collapsed = true;
+    $("panel").style.display = "none";
+    $("mini").style.display = "block";
+    layout();
+  };
+  $("mini").onclick = () => {
+    collapsed = false;
+    render();
+    $("panel").style.display = "flex";
+    $("mini").style.display = "none";
+    layout();
+  };
+  let lastSeek = 0;
+  timer = setInterval(() => {
+    if (dead) return;
+    if (key !== location.origin + location.pathname) {
+      remove();
+      return;
+    }
+    if (panel.inert) return;
+    const v = video();
+    if (v && v.playbackRate !== rate)
+      try {
+        v.playbackRate = rate;
+      } catch {}
+    const t = time() - offset,
+      a = rows();
+    if (!Number.isFinite(t) || !a.length) return;
+    let i = a.findIndex((r) => r.start <= t && t < r.end);
+    if (i !== last) {
+      $("list").children[last]?.classList.remove("now");
+      if (i >= 0) {
+        const el = $("list").children[i];
+        el?.classList.add("now");
+        if (!collapsed && el) {
+          const list = $("list");
+          if (
+            el.offsetTop < list.scrollTop ||
+            el.offsetTop + el.offsetHeight > list.scrollTop + list.clientHeight
+          )
+            el.scrollIntoView({ block: "nearest" });
+        }
+      }
+      last = i;
+    }
+    if (
+      loop &&
+      selected.size &&
+      (!v || !v.paused) &&
+      (!v || !v.seeking) &&
+      Date.now() - lastSeek > 120
+    ) {
+      const ids = [...selected].sort((a, b) => a - b),
+        r = a[ids[li % ids.length]];
+      if (r && t >= r.end) {
+        li = (li + 1) % ids.length;
+        lastSeek = Date.now();
+        jump(ids[li]);
+      }
+    }
+  }, 80);
+  function remove() {
+    dead = true;
+    clearInterval(timer);
+    window.visualViewport?.removeEventListener("resize", resize);
+    window.visualViewport?.removeEventListener("scroll", resize);
+    window.removeEventListener("resize", resize);
+    db?.close();
+    host.remove();
+    delete window.__englishLabV4;
+  }
+  $("close").onclick = remove;
+  window.__englishLabV4 = { remove };
 })();
