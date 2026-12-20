@@ -25,7 +25,7 @@ test("match positive overlaps, exclude touching endpoints and gaps", () => {
   assert.deepEqual(match(en, kr.slice(0, 3)), ["가", "나 / 다", ""]);
   assert.deepEqual(match(en, [{ start: 1, end: 3, text: "둘" }]), [
     "둘",
-    "둘",
+    "",
     "",
   ]);
 });
@@ -43,4 +43,10 @@ test("independent SAMI clocks and blank end markers", () => {
     kr: [{ start: 1, end: 2, text: "가" }],
   });
   assert.equal(bilingual("<SYNC Start=0><P Class=KRCC>가"), null);
+});
+test("best overlap, Korean shift, and credit removal", () => {
+  const en = parse("[00:01] A\n[00:03] B");
+  const kr = parse("[00:02.9] 가\n[00:04] 한글번역 : example");
+  assert.deepEqual(match(en, kr), ["", "가"]);
+  assert.deepEqual(match(en, kr, -1), ["가", ""]);
 });
