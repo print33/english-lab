@@ -294,9 +294,10 @@
     </style>
     <div id="panel">
       <header>
-        <b>English Lab <small>v5.1.0</small></b
+        <b>English Lab <small>v5.2.0</small></b
         ><span
-          ><button id="gear">설정</button> <button id="hide">−</button>
+          ><button id="audio">소리 켜기</button>
+          <button id="gear">설정</button> <button id="hide">접기</button>
           <button id="close">×</button></span
         >
       </header>
@@ -313,7 +314,9 @@
         ><button id="repeat">반복</button>
       </div>
       <div id="settings" hidden>
-        <small>영한 통합 SMI는 영어 칸에 한 번만 선택하세요</small
+        <label
+          ><input id="slider" type="checkbox" /> Disney+ 재생바로 이동</label
+        ><small>영한 통합 SMI는 영어 칸에 한 번만 선택하세요</small
         ><label>영어 <input id="ef" type="file" /></label
         ><label>한국어 <input id="kf" type="file" /></label
         ><label
@@ -333,6 +336,7 @@
         <button id="kr" class="active">KR</button>
         <button id="clear">선택 해제</button>
       </div>
+      <small id="live" style="padding:0 10px;color:#f4d34f"></small>
       <div id="status" role="status">불러오는 중…</div>
       <div id="list"></div>
     </div>
@@ -344,23 +348,26 @@
     const v = window.visualViewport;
     const w = v?.width || innerWidth,
       h = v?.height || innerHeight;
+    const scale = Math.max(1, Math.min(3, 1 / (v?.scale || 1), w / 350));
     const side = w > h && w >= 600;
     const width = collapsed
-      ? 125
+      ? 125 * scale
       : side
         ? Math.min(400, Math.max(290, w * 0.36))
         : w;
     const height = collapsed
-      ? 44
+      ? 44 * scale
       : side
         ? h
         : Math.min(h * 0.55, Math.max(210, (h - (w * 9) / 16) / 2));
     Object.assign(host.style, {
-      width: width + "px",
-      height: height + "px",
+      transformOrigin: "top left",
+      transform: "scale(" + scale + ")",
+      width: width / scale + "px",
+      height: height / scale + "px",
       left: (v?.offsetLeft || 0) + w - width + "px",
       bottom: "auto",
-      top: (v?.offsetTop || 0) + h - height + "px",
+      top: (v?.offsetTop || 0) + (collapsed ? 0 : h - height) + "px",
     });
   }
   resize = layout;
@@ -368,30 +375,73 @@
   window.visualViewport?.addEventListener("resize", resize);
   window.visualViewport?.addEventListener("scroll", resize);
   window.addEventListener("resize", resize);
-  function deep(sel) {
-    const q = [document];
-    while (q.length) {
-      const r = q.shift(),
-        e = r.querySelector(sel);
-      if (e) return e;
-      for (const n of r.querySelectorAll("*"))
-        if (n.shadowRoot) q.push(n.shadowRoot);
+  // Scan open shadow roots periodically, not on every playback tick.
+  let media = [],
+    bars = [],
+    scanAt = 0;
+  function scan() {
+    if (performance.now() < scanAt) return;
+    scanAt = performance.now() + 1000;
+    media = [];
+    bars = [];
+    const roots = [document];
+    for (const r of roots) {
+      media.push(...r.querySelectorAll("video"));
+      bars.push(...r.querySelectorAll(".progress-bar__seekable-range"));
+      for (const el of r.querySelectorAll("*"))
+        if (el !== host && el.shadowRoot) roots.push(el.shadowRoot);
     }
-    return null;
   }
-  const video = () => document.querySelector("video") || deep("video");
+  function area(el) {
+    if (!el.isConnected) return 0;
+    const r = el.getBoundingClientRect();
+    return (
+      Math.max(0, Math.min(innerWidth, r.right) - Math.max(0, r.left)) *
+      Math.max(0, Math.min(innerHeight, r.bottom) - Math.max(0, r.top))
+    );
+  }
+  function video() {
+    scan();
+    let best = null,
+      score = -1;
+    for (const v of media) {
+      if (!v.isConnected) continue;
+      const size = area(v);
+      const rank =
+        (v.readyState ? 8 : 0) +
+        (size ? 4 : 0) +
+        (!v.paused && !v.ended ? 2 : 0) +
+        size / (innerWidth * innerHeight || 1);
+      if (rank > score) {
+        best = v;
+        score = rank;
+      }
+    }
+    return best && !best.readyState && slider() ? null : best;
+  }
+  function slider() {
+    scan();
+    return bars.find((s) => area(s) > 0) || bars.find((s) => s.isConnected);
+  }
+  let pending = null;
   function seek(t) {
+    pending = null;
     t = Math.max(0, t);
+    scanAt = 0;
     const v = video();
-    if (v) {
+    if (v && !$("slider").checked) {
       try {
         v.currentTime = t;
+        pending = { t, at: performance.now(), direct: true };
         return true;
       } catch {}
     }
-    const s = deep(".progress-bar__seekable-range");
-    if (!s) {
-      status("영상 컨트롤을 먼저 표시해 주세요");
+    return seekBar(t);
+  }
+  function seekBar(t) {
+    const s = slider();
+    if (!s || !s.getBoundingClientRect().width) {
+      status("이동 실패 · Disney+ 재생바를 표시하고 다시 눌러주세요");
       return false;
     }
     const max = Number(s.getAttribute("aria-valuemax"));
@@ -422,13 +472,16 @@
         }),
       );
     }
+    pending = { t, at: performance.now(), direct: false };
     return true;
   }
   function time() {
     const v = video();
     if (v && Number.isFinite(v.currentTime)) return v.currentTime;
-    const s = deep(".progress-bar__seekable-range");
-    return s ? Number(s.getAttribute("aria-valuenow")) : NaN;
+    const s = slider();
+    return s?.hasAttribute("aria-valuenow")
+      ? Number(s.getAttribute("aria-valuenow"))
+      : NaN;
   }
   const rows = () => (en.length ? en : kr);
   const fmt = (t) =>
@@ -527,6 +580,7 @@
     }
   }
   function stopLoop() {
+    pending = null;
     loop = false;
     li = 0;
     $("repeat").classList.remove("active");
@@ -599,8 +653,7 @@
   };
   $("clear").onclick = () => {
     selected.clear();
-    loop = false;
-    $("repeat").classList.remove("active");
+    stopLoop();
     render();
     save();
   };
@@ -612,20 +665,79 @@
     }
     v.paused ? v.play().catch((e) => status(e.message)) : v.pause();
   };
+  function verifySeek(now) {
+    if (!pending) return;
+    const { at, t, direct } = pending;
+    const elapsed = performance.now() - at;
+    if (elapsed < 150) return;
+    if (now >= t - 0.15 && now <= t + (elapsed * rate) / 1000 + 0.3) {
+      pending = null;
+      return;
+    }
+    if (elapsed < (direct ? 650 : 1800)) return;
+    pending = null;
+    if (direct && seekBar(t)) return;
+    stopLoop();
+    if (!direct) status("재생바 이동 확인 실패 · 반복 중지");
+  }
+  let rateVideo = null,
+    attempts = 0,
+    nextRate = 0;
+  function applyRate(v) {
+    if (!v) return;
+    if (rateVideo !== v) {
+      rateVideo = v;
+      attempts = 0;
+      nextRate = 0;
+    }
+    if (v.playbackRate === rate) {
+      if (performance.now() > nextRate + 1000) attempts = 0;
+      return;
+    }
+    if (performance.now() < nextRate || attempts > 3) return;
+    if (attempts++ === 3) {
+      status("배속 적용 실패 · 실제 " + v.playbackRate + "×");
+      return;
+    }
+    nextRate = performance.now() + 400;
+    try {
+      v.playbackRate = rate;
+    } catch (e) {
+      status("배속 오류 · " + e.message);
+    }
+  }
+  $("audio").onclick = () => {
+    scanAt = 0;
+    const v = video();
+    if (!v) {
+      status("영상 없음 · 접기로 Disney+ 재생바를 확인하세요");
+      return;
+    }
+    v.muted = false;
+    if (!v.volume) v.volume = 0.5;
+    status("영상 음소거 해제 요청");
+  };
   $("speed").onchange = () => {
     rate = Number($("speed").value);
     const v = video();
-    if (v) v.playbackRate = rate;
-    else status("영상 요소를 찾지 못했습니다");
+    rateVideo = null;
+    if (v) {
+      applyRate(v);
+      status("요청 " + rate + "× · 실제 배속은 위에 표시됩니다");
+    } else status("영상 요소를 찾지 못했습니다");
     save();
   };
   $("prev").onclick = () => {
     stopLoop();
-    jump(Math.max(0, last - 1));
+    const at = time() - offset;
+    const i = rows().findLastIndex((r) => r.start < at);
+    jump(last >= 0 ? Math.max(0, last - 1) : Math.max(0, i));
   };
   $("next").onclick = () => {
     stopLoop();
-    jump(Math.min(rows().length - 1, last + 1));
+    const at = time() - offset;
+    const i = rows().findIndex((r) => r.start > at);
+    jump(i < 0 ? rows().length - 1 : i);
   };
   $("en").onclick = () => {
     showEN = !showEN;
@@ -644,7 +756,11 @@
       status("반복할 대사를 체크해 주세요");
       return;
     }
-    loop = !loop;
+    if (loop) {
+      stopLoop();
+      return;
+    }
+    loop = true;
     $("repeat").classList.toggle("active", loop);
     li = 0;
     if (loop) {
@@ -679,11 +795,22 @@
     }
     if (panel.inert) return;
     const v = video();
-    if (v && v.playbackRate !== rate)
-      try {
-        v.playbackRate = rate;
-      } catch {}
-    const t = time() - offset,
+    applyRate(v);
+    const now = time();
+    verifySeek(now);
+    const live =
+      (Number.isFinite(now) ? fmt(now) : "--:--") +
+      " · " +
+      (v
+        ? (v.paused ? "정지" : "재생") +
+          " · 실제 " +
+          v.playbackRate +
+          "×" +
+          (v.muted || !v.volume ? " · 음소거" : "")
+        : "영상 미감지 · 배속 불가") +
+      (loop ? " · 반복 " + (li + 1) + "/" + selected.size : "");
+    if ($("live").textContent !== live) $("live").textContent = live;
+    const t = now - offset,
       a = rows();
     if (!Number.isFinite(t) || !a.length) return;
     let i = a.findIndex((r) => r.start <= t && t < r.end);
@@ -704,6 +831,7 @@
       last = i;
     }
     if (
+      !pending &&
       loop &&
       selected.size &&
       (!v || !v.paused) &&
