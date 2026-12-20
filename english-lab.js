@@ -345,7 +345,7 @@
     <div id="panel">
       <div id="grip" title="끌어서 크기 조절"></div>
       <header>
-        <b>English Lab <small>v5.3.0</small></b
+        <b>English Lab <small>v5.4.0</small></b
         ><span
           ><button id="audio">소리 켜기</button>
           <button id="gear">설정</button> <button id="hide">접기</button>
@@ -383,7 +383,7 @@
         /></label>
         <small>양수는 한국어를 더 늦은 영어 대사에 연결합니다.</small>
         <label
-          ><input id="slider" type="checkbox" /> Disney+ 재생바로 이동</label
+          ><input id="slider" type="checkbox" /> Disney+ 재생바 우선 사용</label
         >
         <details id="files">
           <summary id="fileTitle">자막 등록</summary>
@@ -544,32 +544,72 @@
     scan();
     return bars.find((s) => area(s) > 0) || bars.find((s) => s.isConnected);
   }
-  let pending = null;
-  function seek(t) {
+  let pending = null,
+    generation = 0,
+    resume = null;
+  function cancelPlaybackRequest() {
+    generation++;
     pending = null;
-    t = Math.max(0, t);
+    resume = null;
+  }
+  function seek(t) {
+    cancelPlaybackRequest();
     scanAt = 0;
     const v = video();
-    if (v && !$("slider").checked) {
-      try {
-        v.currentTime = t;
-        pending = { t, at: performance.now(), direct: true };
-        return true;
-      } catch {}
-    }
-    return seekBar(t);
+    const request = {
+      t: Math.max(0, t),
+      direct: 0,
+      bar: 0,
+      mode: "",
+      at: performance.now(),
+    };
+    pending = request;
+    if (v && (loop || !v.paused)) resume = { tries: 0, after: 0 };
+    status(fmt(request.t) + " 이동 중");
+    if ($("slider").checked && seekBar(request)) return true;
+    if (seekDirect(request, v)) return true;
+    if (!$("slider").checked && seekBar(request)) return true;
+    waitForBar(request, v);
+    return true;
   }
-  function seekBar(t) {
+  function seekDirect(request, v) {
+    if (!v) return false;
+    request.direct++;
+    try {
+      v.currentTime = request.t;
+      request.mode = "direct";
+      request.at = performance.now();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function waitForBar(request, v) {
+    request.mode = "waiting";
+    request.at = performance.now();
+    request.nextScan = 0;
+    status("재생바 확인 중 · 영상 위를 터치해 주세요");
+    if (!v) return;
+    const rect = v.getBoundingClientRect();
+    for (const type of ["pointermove", "mousemove"]) {
+      const EventType = type === "pointermove" ? PointerEvent : MouseEvent;
+      v.dispatchEvent(
+        new EventType(type, {
+          bubbles: true,
+          composed: true,
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height / 2,
+          pointerType: "mouse",
+        }),
+      );
+    }
+  }
+  function seekBar(request) {
+    const t = request.t;
     const s = slider();
-    if (!s || !s.getBoundingClientRect().width) {
-      status("이동 실패 · Disney+ 재생바를 표시하고 다시 눌러주세요");
-      return false;
-    }
+    if (!s || !s.getBoundingClientRect().width) return false;
     const max = Number(s.getAttribute("aria-valuemax"));
-    if (!(max > 0)) {
-      status("타임라인 길이 확인 실패");
-      return false;
-    }
+    if (!(max > 0)) return false;
     const r = s.getBoundingClientRect(),
       x = r.left + r.width * Math.min(1, t / max),
       y = r.top + r.height / 2;
@@ -593,7 +633,9 @@
         }),
       );
     }
-    pending = { t, at: performance.now(), direct: false };
+    request.mode = "bar";
+    request.bar++;
+    request.at = performance.now();
     return true;
   }
   function time() {
@@ -726,7 +768,7 @@
     }
   }
   function stopLoop() {
-    pending = null;
+    cancelPlaybackRequest();
     loop = false;
     li = 0;
     $("repeat").classList.remove("active");
@@ -817,22 +859,97 @@
       status("영상 요소를 찾지 못했습니다");
       return;
     }
-    v.paused ? v.play().catch((e) => status(e.message)) : v.pause();
-  };
-  function verifySeek(now) {
-    if (!pending) return;
-    const { at, t, direct } = pending;
-    const elapsed = performance.now() - at;
-    if (elapsed < 150) return;
-    if (now >= t - 0.15 && now <= t + (elapsed * rate) / 1000 + 0.3) {
-      pending = null;
+    generation++;
+    resume = null;
+    if (!v.paused) {
+      v.pause();
       return;
     }
-    if (elapsed < (direct ? 650 : 1800)) return;
-    pending = null;
-    if (direct && seekBar(t)) return;
+    resume = { tries: 0, after: 0 };
+    playWhenReady(v);
+  };
+  // Only the latest request may retry. A deliberate pause invalidates older promises.
+  function playWhenReady(v) {
+    if (
+      !resume ||
+      !v ||
+      pending ||
+      v.seeking ||
+      performance.now() < resume.after
+    )
+      return;
+    if (!v.paused) {
+      resume = null;
+      return;
+    }
+    const token = generation,
+      job = resume;
+    job.tries++;
+    job.after = Infinity;
+    v.play()
+      .then(() => {
+        if (token === generation && resume === job) resume = null;
+      })
+      .catch((error) => {
+        if (dead || token !== generation || resume !== job) return;
+        if (error.name === "AbortError" && job.tries < 2) {
+          job.after = performance.now() + 300;
+          return;
+        }
+        resume = null;
+        if (v.paused) status("재생 대기 · ▶Ⅱ를 눌러 주세요");
+      });
+  }
+  function verifySeek(now, v) {
+    const req = pending;
+    if (!req) return;
+    const clock = performance.now(),
+      elapsed = clock - req.at;
+    // A buffering player may publish the requested time before seeking finishes.
+    if (v?.seeking) {
+      if (elapsed < 8000) return;
+      stopLoop();
+      status("이동 대기 시간 초과 · 버퍼링 후 다시 시도하세요");
+      return;
+    }
+    if (req.mode === "waiting") {
+      if (clock < req.nextScan) return;
+      req.nextScan = clock + 250;
+      scanAt = 0;
+      if (seekBar(req)) return;
+      if (elapsed < 2000) return;
+    } else {
+      if (elapsed < 100) return;
+      const tolerance = req.mode === "bar" ? 1 : 0.25;
+      if (
+        now >= req.t - tolerance &&
+        now <= req.t + tolerance + (Math.min(elapsed, 1000) * rate) / 1000
+      ) {
+        pending = null;
+        status(
+          fmt(req.t) +
+            " 이동 확인 · " +
+            (req.mode === "bar" ? "재생바" : "영상"),
+        );
+        return;
+      }
+      if (elapsed < (req.mode === "bar" ? 2000 : 850)) return;
+    }
+    scanAt = 0;
+    if (!req.bar && req.mode !== "waiting" && seekBar(req)) return;
+    if (req.direct < 2 && seekDirect(req, v)) return;
+    if (!req.bar && req.mode !== "waiting") {
+      waitForBar(req, v);
+      return;
+    }
     stopLoop();
-    if (!direct) status("재생바 이동 확인 실패 · 반복 중지");
+    status(
+      "이동 미확인 · 목표 " +
+        fmt(req.t) +
+        " / 현재 " +
+        (Number.isFinite(now) ? fmt(now) : "--:--") +
+        " · 재생바를 표시한 뒤 다시 눌러 주세요",
+    );
   }
   let rateVideo = null,
     attempts = 0,
@@ -911,13 +1028,7 @@
     li = ordered().indexOf(i);
     $("repeat").classList.add("active");
     $("repeat").textContent = "중지";
-    if (!jump(i)) return;
-    const v = video();
-    if (v?.paused)
-      v.play().catch((e) => {
-        stopLoop();
-        status(e.message);
-      });
+    jump(i);
   }
   $("repeat").onclick = () => {
     if (loop) {
@@ -954,7 +1065,8 @@
     const v = video();
     applyRate(v);
     const now = time();
-    verifySeek(now);
+    verifySeek(now, v);
+    playWhenReady(v);
     const live =
       (Number.isFinite(now) ? fmt(now) : "--:--") +
       " · " +
@@ -1006,6 +1118,7 @@
   }, 80);
   function remove() {
     dead = true;
+    cancelPlaybackRequest();
     clearInterval(timer);
     window.visualViewport?.removeEventListener("resize", resize);
     window.visualViewport?.removeEventListener("scroll", resize);
