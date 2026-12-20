@@ -83,17 +83,33 @@
     }
     return cues.sort((a, b) => a.start - b.start);
   }
-  // Both tracks are sorted by start time. One translation can span several lines.
-  function match(en, kr) {
+  function credit(cue) {
+    return /^(?:한글\s*번역|자막\s*제작|번역자?|제작자?|출처|싱크\s*수정|transcripts?|subtitles?)\s*[:：]/i.test(
+      cue.text,
+    );
+  }
+  // Assign each translation once. Partial overlaps at cue boundaries are common.
+  function match(en, kr, shift = 0) {
+    const result = en.map(() => []);
     let first = 0;
-    return en.map((row) => {
-      while (first < kr.length && kr[first].end <= row.start) first++;
-      const parts = [];
-      for (let i = first; i < kr.length && kr[i].start < row.end; i++) {
-        if (kr[i].end > row.start) parts.push(kr[i].text);
+    for (const k of kr) {
+      if (credit(k)) continue;
+      const start = k.start + shift,
+        end = k.end + shift;
+      while (first < en.length && en[first].end <= start) first++;
+      let best = -1,
+        score = 0;
+      for (let i = first; i < en.length && en[i].start < end; i++) {
+        const overlap = Math.min(en[i].end, end) - Math.max(en[i].start, start);
+        if (overlap > score) {
+          score = overlap;
+          best = i;
+        }
       }
-      return parts.join(" / ");
-    });
+      if (best >= 0 && !result[best].includes(k.text))
+        result[best].push(k.text);
+    }
+    return result.map((parts) => parts.join(" / "));
   }
   if (typeof window === "undefined") {
     module.exports = { parse, match, bilingual };
@@ -291,10 +307,45 @@
           border-radius: 14px 0 0 14px;
         }
       }
+      #grip {
+        height: 20px;
+        flex: none;
+        touch-action: none;
+        cursor: ns-resize;
+        display: grid;
+        place-items: center;
+      }
+      #grip::before {
+        content: "";
+        width: 54px;
+        height: 4px;
+        border-radius: 4px;
+        background: #888;
+      }
+      #follow {
+        font-size: 12px;
+      }
+      #files summary {
+        padding: 10px 0;
+        color: #f4d34f;
+        cursor: pointer;
+      }
+      #size {
+        width: 60%;
+        accent-color: #f4d34f;
+      }
+      header b {
+        font-size: 12px;
+      }
+      header span {
+        display: flex;
+        gap: 3px;
+      }
     </style>
     <div id="panel">
+      <div id="grip" title="끌어서 크기 조절"></div>
       <header>
-        <b>English Lab <small>v5.2.0</small></b
+        <b>English Lab <small>v5.3.0</small></b
         ><span
           ><button id="audio">소리 켜기</button>
           <button id="gear">설정</button> <button id="hide">접기</button>
@@ -311,16 +362,37 @@
                 `<option value="${x}" ${x === 1 ? "selected" : ""}>${x}×</option>`,
             )
             .join("")}</select
-        ><button id="repeat">반복</button>
+        ><button id="repeat">반복</button
+        ><button id="follow" class="active">따라가기</button>
       </div>
       <div id="settings" hidden>
         <label
+          >패널 크기
+          <input id="size" type="range" min="30" max="85" value="52" /><output
+            id="percent"
+          ></output
+        ></label>
+        <label
+          >한국어만 보정 (초)
+          <input
+            id="koShift"
+            type="number"
+            step="0.1"
+            value="0"
+            style="width:75px"
+        /></label>
+        <small>양수는 한국어를 더 늦은 영어 대사에 연결합니다.</small>
+        <label
           ><input id="slider" type="checkbox" /> Disney+ 재생바로 이동</label
-        ><small>영한 통합 SMI는 영어 칸에 한 번만 선택하세요</small
-        ><label>영어 <input id="ef" type="file" /></label
-        ><label>한국어 <input id="kf" type="file" /></label
-        ><label
-          >싱크 보정 (초)
+        >
+        <details id="files">
+          <summary id="fileTitle">자막 등록</summary>
+          <small>영한 통합 SMI는 영어 칸에 한 번만 선택하세요</small
+          ><label>영어 <input id="ef" type="file" /></label
+          ><label>한국어 <input id="kf" type="file" /></label>
+        </details>
+        <label
+          >전체 싱크 보정 (초)
           <input
             id="offset"
             type="number"
@@ -343,23 +415,72 @@
     <button id="mini">English Lab ↑</button>`;
   const $ = (id) => root.getElementById(id);
   const status = (s) => ($("status").textContent = s);
-  let collapsed = false;
+  let collapsed = false,
+    ratio = 52,
+    follow = true,
+    koShift = 0;
+  function setSize(n) {
+    ratio = Math.max(30, Math.min(85, Math.round(n)));
+    $("size").value = ratio;
+    $("percent").textContent = ratio + "%";
+    layout();
+  }
+  $("size").oninput = (e) => setSize(+e.target.value);
+  $("size").onchange = () => save();
+  const grip = $("grip");
+  grip.onpointerdown = (e) => grip.setPointerCapture(e.pointerId);
+  grip.onpointermove = (e) => {
+    if (!grip.hasPointerCapture(e.pointerId)) return;
+    const v = window.visualViewport,
+      w = v?.width || innerWidth,
+      h = v?.height || innerHeight;
+    setSize(
+      100 *
+        (1 -
+          (w > h && w >= 600
+            ? (e.clientX - (v?.offsetLeft || 0)) / w
+            : (e.clientY - (v?.offsetTop || 0)) / h)),
+    );
+  };
+  grip.onlostpointercapture = () => save();
+  function setFollow(on) {
+    follow = on;
+    $("follow").classList.toggle("active", on);
+    $("follow").textContent = on ? "따라가기" : "현재로";
+    if (on) $("list").children[last]?.scrollIntoView({ block: "center" });
+  }
+  $("follow").onclick = () => setFollow(!follow);
+  for (const type of ["wheel", "touchmove"])
+    $("list").addEventListener(
+      type,
+      () => {
+        if (follow) setFollow(false);
+      },
+      { passive: true },
+    );
+  $("koShift").onchange = () => {
+    koShift = Number($("koShift").value) || 0;
+    render();
+    save();
+  };
+
   function layout() {
     const v = window.visualViewport;
     const w = v?.width || innerWidth,
       h = v?.height || innerHeight;
     const scale = Math.max(1, Math.min(3, 1 / (v?.scale || 1), w / 350));
     const side = w > h && w >= 600;
+    grip.style.cursor = side ? "ew-resize" : "ns-resize";
     const width = collapsed
       ? 125 * scale
       : side
-        ? Math.min(400, Math.max(290, w * 0.36))
+        ? Math.max(310 * scale, (w * ratio) / 100)
         : w;
     const height = collapsed
       ? 44 * scale
       : side
         ? h
-        : Math.min(h * 0.55, Math.max(210, (h - (w * 9) / 16) / 2));
+        : Math.min(h * 0.9, Math.max(265 * scale, (h * ratio) / 100));
     Object.assign(host.style, {
       transformOrigin: "top left",
       transform: "scale(" + scale + ")",
@@ -488,7 +609,13 @@
     `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
   function render() {
     const a = rows(),
-      translations = match(en, kr);
+      translations = match(en, kr, koShift);
+    $("fileTitle").textContent = a.length
+      ? "자막 교체 · EN " + en.length + " / KR " + kr.length
+      : "자막 등록";
+    if (!a.length) $("files").open = true;
+    else if (en.length && kr.length) $("files").open = false;
+
     $("list").innerHTML = a
       .map((r, i) => {
         const k = en.length ? translations[i] : r.text;
@@ -506,6 +633,8 @@
   panel.inert = true;
   function ready(message) {
     if (dead) return;
+    setSize(ratio);
+    $("koShift").value = koShift;
     panel.inert = false;
     render();
     if (message) status(message);
@@ -524,7 +653,17 @@
             ")",
         );
       tx.objectStore("episodes").put(
-        { en, kr, offset, selected: [...selected], rate, showEN, showKR },
+        {
+          en,
+          kr,
+          offset,
+          ratio,
+          koShift,
+          selected: [...selected],
+          rate,
+          showEN,
+          showKR,
+        },
         key,
       );
     } catch (e) {
@@ -559,7 +698,14 @@
         const d = r.result;
         if (d) {
           ({ en, kr, offset, rate, showEN, showKR } = d);
-          selected = new Set(d.selected.filter((i) => rows()[i]));
+          ratio = d.ratio ?? 52;
+          koShift = d.koShift ?? 0;
+          const previous = new Set(d.selected.map((i) => rows()[i]));
+          en = en.filter((r) => !credit(r));
+          kr = kr.filter((r) => !credit(r));
+          selected = new Set(
+            rows().flatMap((r, i) => (previous.has(r) ? [i] : [])),
+          );
           $("offset").value = offset;
           $("speed").value = rate;
           $("en").classList.toggle("active", showEN);
@@ -584,6 +730,7 @@
     loop = false;
     li = 0;
     $("repeat").classList.remove("active");
+    $("repeat").textContent = "반복";
   }
   for (const id of ["ef", "kf"])
     $(id).onchange = async () => {
@@ -597,9 +744,13 @@
           throw Error("SRT, SMI, TXT 파일만 지원합니다");
         const source = await readFile(f);
         const pair = /\.smi$/i.test(f.name) ? bilingual(source) : null;
-        if (pair && (!pair.en.length || !pair.kr.length))
-          throw Error("영어 또는 한국어 트랙에 대사가 없습니다");
-        const a = pair?.en ?? parse(source);
+        if (pair) {
+          pair.en = pair.en.filter((r) => !credit(r));
+          pair.kr = pair.kr.filter((r) => !credit(r));
+          if (!pair.en.length || !pair.kr.length)
+            throw Error("영어 또는 한국어 트랙에 대사가 없습니다");
+        }
+        const a = pair?.en ?? parse(source).filter((r) => !credit(r));
         if (dead || key !== location.origin + location.pathname) return;
         if (!a.length)
           throw Error(
@@ -625,7 +776,7 @@
       return false;
     }
     lastSeek = Date.now();
-    $("list").children[i]?.scrollIntoView({ block: "center" });
+    if (follow) $("list").children[i]?.scrollIntoView({ block: "center" });
     return true;
   }
   $("list").onclick = (e) => {
@@ -633,9 +784,12 @@
     if (!a) return;
     const i = Number(a.dataset.i);
     if (e.target.type === "checkbox") {
+      const playing = loop ? ordered()[li] : -1;
       e.target.checked ? selected.add(i) : selected.delete(i);
-      stopLoop();
       status(`선택 ${selected.size}개`);
+      if (!selected.size) stopLoop();
+      else if (selected.has(playing)) li = ordered().indexOf(playing);
+      else startLoop(e.target.checked ? i : ordered()[0]);
       save();
     } else {
       stopLoop();
@@ -751,27 +905,30 @@
     render();
     save();
   };
+  const ordered = () => [...selected].sort((a, b) => a - b);
+  function startLoop(i) {
+    loop = true;
+    li = ordered().indexOf(i);
+    $("repeat").classList.add("active");
+    $("repeat").textContent = "중지";
+    if (!jump(i)) return;
+    const v = video();
+    if (v?.paused)
+      v.play().catch((e) => {
+        stopLoop();
+        status(e.message);
+      });
+  }
   $("repeat").onclick = () => {
-    if (!selected.size) {
-      status("반복할 대사를 체크해 주세요");
-      return;
-    }
     if (loop) {
       stopLoop();
       return;
     }
-    loop = true;
-    $("repeat").classList.toggle("active", loop);
-    li = 0;
-    if (loop) {
-      if (jump([...selected].sort((a, b) => a - b)[0]))
-        video()
-          ?.play()
-          .catch((e) => {
-            stopLoop();
-            status(e.message);
-          });
+    if (!selected.size) {
+      status("대사를 체크하면 반복이 시작됩니다");
+      return;
     }
+    startLoop(ordered()[0]);
   };
   $("hide").onclick = () => {
     collapsed = true;
@@ -819,7 +976,7 @@
       if (i >= 0) {
         const el = $("list").children[i];
         el?.classList.add("now");
-        if (!collapsed && el) {
+        if (follow && !collapsed && el) {
           const list = $("list");
           if (
             el.offsetTop < list.scrollTop ||
@@ -838,7 +995,7 @@
       (!v || !v.seeking) &&
       Date.now() - lastSeek > 120
     ) {
-      const ids = [...selected].sort((a, b) => a - b),
+      const ids = ordered(),
         r = a[ids[li % ids.length]];
       if (r && t >= r.end) {
         li = (li + 1) % ids.length;
