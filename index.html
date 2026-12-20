@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101114" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon-192.png" />
+    <title>English Lab</title>
+    <style>
+      body {
+        margin: 0;
+        background: #101114;
+        color: #fafafa;
+        font: 16px/1.65 system-ui;
+        word-break: keep-all;
+      }
+      main {
+        max-width: 440px;
+        margin: auto;
+        padding: 10vh 24px 40px;
+      }
+      h1 {
+        letter-spacing: -1px;
+        margin: 4px 0;
+      }
+      p {
+        color: #c0c0c6;
+        margin: 0 0 24px;
+      }
+      a,
+      button {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        padding: 14px;
+        border: 0;
+        border-radius: 14px;
+        font: inherit;
+        font-weight: 700;
+        text-align: center;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      a {
+        background: #f4d34f;
+        color: #101114;
+      }
+      button {
+        margin-top: 12px;
+        background: #26272c;
+        color: white;
+      }
+      details {
+        margin-top: 24px;
+        border-top: 1px solid #36363a;
+        padding-top: 18px;
+      }
+      summary {
+        cursor: pointer;
+      }
+      strong,
+      output {
+        color: #f4d34f;
+      }
+      textarea {
+        width: 100%;
+        background: #26272c;
+        color: white;
+      }
+      @media (display-mode: standalone) {
+        #install {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="./icon-192.png" alt="" width="76" height="76" />
+      <h1>English Lab</h1>
+      <p>
+        Disney+에서 영상을 재생한 뒤 Chrome 주소창에
+        <strong>English Lab</strong>을 입력하고 저장한 북마크를 선택하세요.
+      </p>
+      <a
+        href="https://www.disneyplus.com/"
+        target="_blank"
+        rel="noopener noreferrer"
+        >Disney+ 열기 ↗</a
+      >
+      <button id="copy">북마클릿 복사</button>
+      <output id="status" aria-live="polite"></output>
+      <textarea hidden readonly rows="5" aria-label="북마클릿 코드"></textarea>
+      <details id="install" open>
+        <summary>홈 화면에 추가하기</summary>
+        <p>
+          Android Chrome의 ⋮ 메뉴에서 홈 화면에 추가를 누르고 앱 설치 또는
+          바로가기 만들기를 선택하세요.
+        </p>
+      </details>
+      <details>
+        <summary>처음 한 번만 설정하기</summary>
+        <p>
+          북마클릿을 복사하고 Chrome에 임시 북마크를 만드세요. 북마크를 수정해
+          이름은 English Lab으로, URL은 복사한 코드로 바꾸세요. Disney+ 앱이
+          열리면 Chrome 탭에서 disneyplus.com을 직접 여세요.
+        </p>
+        <p>학습 패널 설정에서 영한 통합 SMI는 영어 칸에 한 번만 등록하세요.</p>
+      </details>
+    </main>
+    <script>
+      const code =
+        "javascript:(()=>{const s=document.createElement('script');s.src='https://print33.github.io/english-lab/english-lab.js';document.head.append(s)})()";
+      document.querySelector("#copy").onclick = async () => {
+        const status = document.querySelector("output");
+        try {
+          await navigator.clipboard.writeText(code);
+          status.textContent = "복사했습니다. 북마크 URL에 붙여 넣으세요.";
+        } catch {
+          const box = document.querySelector("textarea");
+          box.hidden = false;
+          box.value = code;
+          box.select();
+          status.textContent = "아래 코드를 길게 눌러 복사하세요.";
+        }
+      };
+    </script>
+  </body>
+</html>
